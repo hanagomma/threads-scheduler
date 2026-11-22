@@ -118,6 +118,14 @@ def post_batch(data, token, dry):
         at = datetime.fromisoformat(p["scheduled_at"])
         if at > now:
             break
+        exp = p.get("expires_at")  # "오늘이 마감일"처럼 날짜가 박힌 글: 그날을 넘기면 늦게 올리지 않고 건너뛴다
+        if exp and now > datetime.fromisoformat(exp):
+            p["status"] = "skipped"
+            if not dry:
+                record(p["id"], f"skipped #{p['id']} (기한 지남)", status="skipped", note="날짜가 박힌 글이라 기한이 지나 건너뜀")
+            print(f"[skip] #{p['id']} 기한 지남", flush=True)
+            changed = True
+            continue
         if posted >= MAX_PER_RUN:
             break
         if now.astimezone(KST).hour not in POST_HOURS_KST:
