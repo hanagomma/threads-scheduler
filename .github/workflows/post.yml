@@ -71,11 +71,13 @@ jobs:
         if: always()
         working-directory: content
         run: |
-          if ! git diff --quiet posts.json; then
-            git commit -q -am "posted: $(date -u +%FT%TZ)"
-            git pull -q --rebase origin main
-            git push -q
-          fi
+          # 글마다 커밋은 했는데 GitHub 오류로 못 올린 기록이 있으면 여기서 다시 올린다 (중복 게시 방지)
+          if ! git diff --quiet posts.json; then git commit -q -am "posted: $(date -u +%FT%TZ)"; fi
+          for i in 1 2 3 4 5 6; do
+            git pull -q --rebase origin main && git push -q && exit 0
+            echo "상태 올리기 실패, 다시 시도 ($i)"; sleep $((i * 20))
+          done
+          exit 1
       - name: Chain next run
         # 남은 pending 글이 있으면 다음 실행을 건다. 스크립트가 비정상 종료했으면 15분 쉬었다가 건다(무한 반복 방지).
         if: always() && github.event.inputs.dry_run != '1'

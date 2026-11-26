@@ -56,6 +56,24 @@ def publish(token: str, text: str, reply_to: str | None = None) -> str:
     raise RuntimeError(f"publish {r.status_code} {r.text[:250]}")
 
 
+def find_existing(token: str, text: str, days: int = 7) -> str | None:
+    """같은 글이 최근 days 일 안에 이미 계정에 올라가 있으면 그 media id 를 돌려준다 (중복 게시 방지).
+    게시는 됐는데 기록 저장이 실패한 경우, 다음 실행이 같은 글을 또 올리는 걸 막는다."""
+    try:
+        r = requests.get(f"{API}/me/threads", params={"fields": "id,text,timestamp", "limit": 50,
+                                                       "access_token": token}, timeout=30)
+        if not r.ok:
+            return None
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        for q in r.json().get("data", []):
+            ts = q.get("timestamp", "").replace("+0000", "+00:00")
+            if (q.get("text") or "").strip() == text.strip() and ts and datetime.fromisoformat(ts) >= cutoff:
+                return q["id"]
+    except Exception:  # 확인 실패 시엔 그냥 게시를 진행
+        return None
+    return None
+
+
 def git(*args):
     subprocess.run(["git", *args], cwd=CONTENT, check=True)
 
@@ -97,12 +115,17 @@ def save(change, msg: str):
         return
     try:
         git("commit", "-q", "-m", msg, "posts.json")
-        for attempt in range(3):
+        for attempt in range(6):  # GitHub 일시 오류(500)에 대비해 간격을 늘려 가며 다시 시도
             try:
                 git("push", "-q")
                 return
             except subprocess.CalledProcessError:
-                git("pull", "-q", "--rebase", "origin", "main")
+                time.sleep(5 * 2 ** attempt)  # 5, 10, 20, 40, 80, 160초
+                try:
+                    git("pull", "-q", "--rebase", "origin", "main")
+                except subprocess.CalledProcessError:
+                    pass
+        print("[warn] 상태 푸시 6번 실패 - 실행 끝의 Save status 단계에서 다시 올림", flush=True)
     except subprocess.CalledProcessError as e:  # 푸시 실패는 마지막 Save status 단계에서 다시 시도
         print(f"[warn] 상태 푸시 실패: {e}", flush=True)
 
@@ -143,8 +166,12 @@ def post_batch(data, token, dry):
             replies = p.get("replies") or []
             media_id = p.get("media_id")
             if not media_id:
-                media_id = publish(token, p["text"])
-                print(f"[ok] #{p['id']} -> {media_id}", flush=True)
+                media_id = find_existing(token, p["text"])
+                if media_id:
+                    print(f"[dup] #{p['id']} 이미 계정에 올라가 있음 -> {media_id} (다시 올리지 않음)", flush=True)
+                else:
+                    media_id = publish(token, p["text"])
+                    print(f"[ok] #{p['id']} -> {media_id}", flush=True)
                 done = not replies
                 record(p["id"], f"posted #{p['id']}", drop=("last_error",) if done else (),
                        status="posted" if done else "pending", media_id=media_id,
