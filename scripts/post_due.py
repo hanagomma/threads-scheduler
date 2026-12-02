@@ -278,7 +278,8 @@ def main():
                   f"{deadline.astimezone(KST):%H:%M} 까지 대기", flush=True)
             time.sleep(max(0, (deadline - datetime.now(timezone.utc)).total_seconds()))
             break
-        time.sleep(max(0, (nxt - datetime.now(timezone.utc)).total_seconds()) + 5)
+        # 최대 10분마다 깨어 최신 예약을 다시 읽는다 (자는 동안 더 이른 시각의 글이 추가돼도 늦지 않게)
+        time.sleep(min(600, max(0, (nxt - datetime.now(timezone.utc)).total_seconds()) + 5))
 
     (ROOT / ".keeper_ok").write_text("ok")  # 정상 종료 표시 (워크플로가 다음 실행을 바로 걸지 판단)
     if failed:
